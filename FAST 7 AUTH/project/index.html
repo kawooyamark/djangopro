@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Simple Menu & Orders</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            background: #e3f2fd;
+            max-width: 600px;
+            margin: 20px auto;
+            padding: 10px;
+        }
+
+        .box {
+            background: #fff;
+            padding: 15px;
+            margin-bottom: 15px;
+            border-radius: 6px;
+            border: 1px solid #90caf9;
+        }
+
+        input,
+        select,
+        button {
+            padding: 6px;
+            margin: 4px 2px;
+        }
+
+        button {
+            background: #1976d2;
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        .row {
+            display: flex;
+            gap: 15px;
+        }
+
+        .row .box {
+            flex: 1;
+        }
+    </style>
+</head>
+
+<body>
+    <h2>Menu & Orders</h2>
+    <p id="status" style="color: #d32f2f; font-weight: bold;"></p>
+
+    <!-- SEPARATE SIGN UP & LOGIN FORMS -->
+    <div id="authBox" class="row">
+        <!-- CREATE ACCOUNT FORM -->
+        <div class="box">
+            <h3>Create Account</h3>
+            <form onsubmit="register(event)">
+                <input id="regUser" placeholder="New username (min 3)" minlength="3" required /><br />
+                <input id="regPass" type="password" placeholder="Password (min 6)" minlength="6" required /><br />
+                <label><input id="regAdmin" type="checkbox" /> Register as Admin</label><br />
+                <button type="submit" style="background: #0288d1;">Create Account</button>
+            </form>
+        </div>
+
+        <!-- LOGIN FORM -->
+        <div class="box">
+            <h3>Login</h3>
+            <form onsubmit="login(event)">
+                <input id="logUser" placeholder="Username" required /><br />
+                <input id="logPass" type="password" placeholder="Password" required /><br /><br />
+                <button type="submit">Login</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- LOGGED IN BAR -->
+    <div id="userBox" class="box hidden">
+        <span id="welcome"></span>
+        <button onclick="logout()">Logout</button>
+    </div>
+
+    <!-- ADD ITEM (ADMIN) -->
+    <div id="addBox" class="box hidden">
+        <h3>Add Dish (Admin)</h3>
+        <input id="itemName" placeholder="Dish name" />
+        <input id="itemPrice" type="number" placeholder="Price" />
+        <button onclick="addItem()">Add</button>
+    </div>
+
+    <!-- PLACE ORDER (USER) -->
+    <div id="orderBox" class="box hidden">
+        <h3>Place Order</h3>
+        <select id="itemSelect"></select>
+        <input id="qty" type="number" value="1" min="1" style="width: 50px;" />
+        <button onclick="placeOrder()">Order</button>
+    </div>
+
+    <!-- LISTS -->
+    <div class="box">
+        <h3>Menu</h3>
+        <ul id="menuList"></ul>
+    </div>
+
+    <div id="myOrdersBox" class="box hidden">
+        <h3>Orders</h3>
+        <ul id="orderList"></ul>
+    </div>
+
+    <script>
+        let currentUser = null;
+        const headers = () => ({
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${localStorage.getItem("token")}`
+        });
+
+        function setStatus(msg, isError = true) {
+            const el = document.getElementById("status");
+            el.style.color = isError ? "#d32f2f" : "#2e7d32";
+            el.textContent = msg;
+        }
+
+        // CREATE ACCOUNT
+        async function register(e) {
+            e.preventDefault();
+            const res = await fetch("/auth/register", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    username: document.getElementById("regUser").value,
+                    password: document.getElementById("regPass").value,
+                    is_admin: document.getElementById("regAdmin").checked
+                })
+            });
+            if (res.ok) {
+                setStatus("Account created! You can now log in on the right.", false);
+                e.target.reset();
+            } else {
+                const err = await res.json();
+                setStatus(err.detail || "Could not create account");
+            }
+        }
+
+        // LOGIN
+        async function login(e) {
+            e.preventDefault();
+            const body = new URLSearchParams({
+                username: document.getElementById("logUser").value,
+                password: document.getElementById("logPass").value
+            });
+            const res = await fetch("/auth/login", { method: "POST", body });
+            if (res.ok) {
+                const data = await res.json();
+                localStorage.setItem("token", data.access_token);
+                setStatus("");
+                e.target.reset();
+                init();
+            } else {
+                setStatus("Wrong username or password");
+            }
+        }
+
+        function logout() {
+            localStorage.removeItem("token");
+            currentUser = null;
+            init();
+        }
+
+        async function init() {
+            const token = localStorage.getItem("token");
+            if (token) {
+                const res = await fetch("/auth/me", { headers: headers() });
+                currentUser = res.ok ? await res.json() : null;
+            }
+            const isAuth = !!currentUser;
+            const isAdmin = currentUser?.is_admin;
+
+            document.getElementById("authBox").classList.toggle("hidden", isAuth);
+            document.getElementById("userBox").classList.toggle("hidden", !isAuth);
+            document.getElementById("orderBox").classList.toggle("hidden", !isAuth);
+            document.getElementById("myOrdersBox").classList.toggle("hidden", !isAuth);
+            document.getElementById("addBox").classList.toggle("hidden", !isAdmin);
+
+            if (isAuth) document.getElementById("welcome").textContent = `Hi, ${currentUser.username} `;
+            loadMenu();
+            if (isAuth) loadOrders();
+        }
+
+        async function loadMenu() {
+            const items = await (await fetch("/items/")).json();
+            const list = document.getElementById("menuList");
+            const select = document.getElementById("itemSelect");
+            list.innerHTML = select.innerHTML = "";
+
+            items.forEach(i => {
+                select.innerHTML += `<option value="${i.id}">${i.name} (${i.price})</option>`;
+                const btns = currentUser?.is_admin
+                    ? `<button onclick="editPrice(${i.id})">Edit Price</button> <button onclick="delItem(${i.id})">X</button>`
+                    : "";
+                list.innerHTML += `<li>${i.name} - ${i.price} ${btns}</li>`;
+            });
+        }
+
+        async function loadOrders() {
+            const orders = await (await fetch("/orders/", { headers: headers() })).json();
+            document.getElementById("orderList").innerHTML = orders
+                .map(o => `<li>Order #${o.id} | Item #${o.item_id} (Qty: ${o.quantity}) <button onclick="delOrder(${o.id})">X</button></li>`)
+                .join("");
+        }
+
+        async function addItem() {
+            await fetch("/items/", {
+                method: "POST",
+                headers: headers(),
+                body: JSON.stringify({
+                    name: document.getElementById("itemName").value,
+                    price: parseFloat(document.getElementById("itemPrice").value)
+                })
+            });
+            loadMenu();
+        }
+
+        async function editPrice(id) {
+            const price = prompt("New price:");
+            if (!price) return;
+            await fetch(`/items/${id}`, {
+                method: "PATCH",
+                headers: headers(),
+                body: JSON.stringify({ price: parseFloat(price) })
+            });
+            loadMenu();
+        }
+
+        async function delItem(id) {
+            await fetch(`/items/${id}`, { method: "DELETE", headers: headers() });
+            loadMenu();
+        }
+
+        async function placeOrder() {
+            await fetch("/orders/", {
+                method: "POST",
+                headers: headers(),
+                body: JSON.stringify({
+                    item_id: parseInt(document.getElementById("itemSelect").value),
+                    quantity: parseInt(document.getElementById("qty").value)
+                })
+            });
+            loadOrders();
+        }
+
+        async function delOrder(id) {
+            await fetch(`/orders/${id}`, { method: "DELETE", headers: headers() });
+            loadOrders();
+        }
+
+        init();
+    </script>
+</body>
+
+</html>

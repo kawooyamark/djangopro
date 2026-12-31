@@ -1,0 +1,18 @@
+{% extends 'main.html' %}
+
+{% block content %}
+
+<h2>Login detail</h2>
+
+<form action="{% url 'login' %}" method = 'POST'>
+
+    {% csrf_token %}
+    {{ form.as_p }}
+
+    <button class='form-submit'>submit</button>
+
+</form>
+
+
+
+{% endblock %}
